@@ -37,14 +37,14 @@ def get_default_config() -> dict:
         "themes": {
             "vscode_dark": "Default Dark Modern",
             "vscode_light": "Default Light Modern",
-            "word_dark": "深色",
-            "word_light": "浅色",
+            "terminal_dark": "One Half Dark",
+            "terminal_light": "One Half Light",
         },
         "features": {
             "switch_system_theme": True,
             "switch_vscode": True,
             "switch_edge_dark_reader": True,
-            "switch_word": True,
+            "switch_terminal": True,
         },
         "autostart": True,
         "minimize_to_tray": True,  # 关闭窗口时最小化到托盘而非退出

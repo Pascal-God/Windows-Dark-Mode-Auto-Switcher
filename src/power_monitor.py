@@ -194,6 +194,7 @@ class PowerMonitor(object):
     def _wnd_proc(self, hwnd, msg, wparam, lparam):
         # type: (int, int, int, int) -> int
         if msg == WM_POWERBROADCAST:
+            logger.debug("WM_POWERBROADCAST: wparam=0x%04x lparam=0x%x", wparam, lparam or 0)
             if wparam in (PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND,
                           PBT_APMRESUMESTANDBY):
                 self._fire_callback("resume from sleep")
@@ -214,6 +215,7 @@ class PowerMonitor(object):
                     pass
 
         elif msg == WM_SESSION_CHANGE:
+            logger.debug("WM_SESSION_CHANGE: wparam=0x%04x", wparam)
             if wparam == WTS_SESSION_UNLOCK:
                 self._fire_callback("session unlock")
 

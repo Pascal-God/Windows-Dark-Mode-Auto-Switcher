@@ -25,7 +25,7 @@ FONT_GEAR = (FONT_FAMILY, 12)
 # ── 窗口尺寸 ──
 WIN_WIDTH = 460
 WIN_HEIGHT_COLLAPSED = 280   # 折叠设置后的高度
-WIN_HEIGHT_EXPANDED = 560    # 展开设置后的高度
+WIN_HEIGHT_EXPANDED = 720    # 展开设置后的高度
 
 # ── 亮色主题配色 ──
 LIGHT_THEME = {
@@ -89,17 +89,18 @@ class DarkModeGUI:
         self._var_sunset_offset = None
         self._var_switch_vscode = None
         self._var_switch_edge = None
-        self._var_switch_word = None
+        self._var_switch_terminal = None
         self._var_autostart = None
         self._var_minimize_to_tray = None
         self._var_vscode_dark = None
         self._var_vscode_light = None
+        self._var_terminal_dark = None
+        self._var_terminal_light = None
 
         # 应用图标（PIL ImageTk，需在窗口创建后初始化）
         self._app_icon_vscode = None
-        self._app_icon_word = None
-        self._app_icon_wyy = None
         self._app_icon_edge = None
+        self._app_icon_terminal = None
 
         # Status labels
         self._lbl_status = None
@@ -130,8 +131,8 @@ class DarkModeGUI:
         # 初始化应用图标（从 exe 提取原生图标，失败则用彩色圆圈）
         from PIL import ImageTk
         self._app_icon_vscode = ImageTk.PhotoImage(get_app_icon_with_fallback("vscode", 32, "#007ACC"))
-        self._app_icon_word = ImageTk.PhotoImage(get_app_icon_with_fallback("word", 32, "#2B579A"))
         self._app_icon_edge = ImageTk.PhotoImage(get_app_icon_with_fallback("edge", 32, "#0078D4"))
+        self._app_icon_terminal = ImageTk.PhotoImage(get_app_icon_with_fallback("terminal", 32, "#5E5CED"))
 
         # Style
         self._style = ttk.Style()
@@ -405,19 +406,6 @@ class DarkModeGUI:
         ttk.Entry(vscode_detail, textvariable=self._var_vscode_light, width=22,
                   font=FONT_SMALL).pack(side=tk.LEFT, padx=(4, 0))
 
-        # ── Word ──
-        self._var_switch_word = tk.BooleanVar(
-            value=self.config.get("features", {}).get("switch_word", True)
-        )
-        word_row = ttk.Frame(app_frame)
-        word_row.pack(fill=tk.X, pady=(0, 6))
-        self._all_frames.append(word_row)
-        if self._app_icon_word:
-            ttk.Label(word_row, image=self._app_icon_word).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Checkbutton(
-            word_row, text="Word 主题", variable=self._var_switch_word
-        ).pack(side=tk.LEFT)
-
         # ── Edge + Dark Reader ──
         self._var_switch_edge = tk.BooleanVar(
             value=self.config.get("features", {}).get("switch_edge_dark_reader", True)
@@ -430,6 +418,36 @@ class DarkModeGUI:
         ttk.Checkbutton(
             edge_row, text="Edge + Dark Reader", variable=self._var_switch_edge
         ).pack(side=tk.LEFT)
+
+        # ── Terminal ──
+        self._var_switch_terminal = tk.BooleanVar(
+            value=self.config.get("features", {}).get("switch_terminal", True)
+        )
+        terminal_row = ttk.Frame(app_frame)
+        terminal_row.pack(fill=tk.X, pady=(0, 2))
+        self._all_frames.append(terminal_row)
+        if self._app_icon_terminal:
+            ttk.Label(terminal_row, image=self._app_icon_terminal).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Checkbutton(
+            terminal_row, text="PowerShell 主题", variable=self._var_switch_terminal
+        ).pack(side=tk.LEFT)
+
+        # Terminal 主题名称
+        self._var_terminal_dark = tk.StringVar(
+            value=self.config.get("themes", {}).get("terminal_dark", "One Half Dark")
+        )
+        self._var_terminal_light = tk.StringVar(
+            value=self.config.get("themes", {}).get("terminal_light", "One Half Light")
+        )
+        terminal_detail = ttk.Frame(app_frame)
+        terminal_detail.pack(fill=tk.X, pady=(0, 6), padx=(28, 0))
+        self._all_frames.append(terminal_detail)
+        ttk.Label(terminal_detail, text="深色:", font=FONT_SMALL).pack(side=tk.LEFT)
+        ttk.Entry(terminal_detail, textvariable=self._var_terminal_dark, width=22,
+                  font=FONT_SMALL).pack(side=tk.LEFT, padx=(4, 8))
+        ttk.Label(terminal_detail, text="浅色:", font=FONT_SMALL).pack(side=tk.LEFT)
+        ttk.Entry(terminal_detail, textvariable=self._var_terminal_light, width=22,
+                  font=FONT_SMALL).pack(side=tk.LEFT, padx=(4, 0))
 
     # ── 位置模式切换 ──
     def _on_location_mode_change(self):
@@ -781,8 +799,8 @@ class DarkModeGUI:
             f"🔧 支持应用\n\n"
             f"• Windows 系统主题\n"
             f"• VS Code\n"
-            f"• Microsoft Word / Office\n"
             f"• Edge + Dark Reader\n"
+            f"• PowerShell (Windows Terminal)\n"
             f"{sun_info}\n"
             f"━━━━━━━━━━━━━━━━━━━━━━━\n"
             f"📐 计算原理\n\n"
@@ -911,12 +929,14 @@ class DarkModeGUI:
             "themes": {
                 "vscode_dark": self._var_vscode_dark.get().strip(),
                 "vscode_light": self._var_vscode_light.get().strip(),
+                "terminal_dark": self._var_terminal_dark.get().strip(),
+                "terminal_light": self._var_terminal_light.get().strip(),
             },
             "features": {
                 "switch_system_theme": True,
                 "switch_vscode": self._var_switch_vscode.get(),
                 "switch_edge_dark_reader": self._var_switch_edge.get(),
-                "switch_word": self._var_switch_word.get(),
+                "switch_terminal": self._var_switch_terminal.get(),
             },
             "autostart": self._var_autostart.get(),
             "minimize_to_tray": self._var_minimize_to_tray.get(),

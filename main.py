@@ -1,7 +1,8 @@
 """Windows Dark Mode Auto Switcher - Main Entry Point.
 
 Automatically switches Windows dark/light mode based on sunrise/sunset times.
-Supports: Windows system theme, VS Code, Edge + Dark Reader.
+Supports: Windows system theme, VS Code, Edge + Dark Reader,
+PowerShell (Windows Terminal).
 """
 
 import logging
@@ -93,6 +94,34 @@ def main():
         scheduler._is_dark = new_state
         scheduler.set_manual_override()
 
+        # Switch all app themes in background thread so UI stays responsive
+        def _switch_apps():
+            from src import vscode, browser, terminal
+            themes = config.get("themes", {})
+            if config.get("features", {}).get("switch_vscode", True):
+                try:
+                    vscode.set_theme(
+                        new_state,
+                        dark_theme=themes.get("vscode_dark", "Default Dark Modern"),
+                        light_theme=themes.get("vscode_light", "Default Light Modern"),
+                    )
+                except Exception:
+                    logger.exception("Failed to set VS Code theme")
+            if config.get("features", {}).get("switch_edge_dark_reader", True):
+                try:
+                    browser.setup_edge_integration()
+                except Exception:
+                    logger.exception("Failed to configure Edge")
+            if config.get("features", {}).get("switch_terminal", True):
+                try:
+                    terminal.set_theme(
+                        new_state,
+                        dark_theme=themes.get("terminal_dark", "One Half Dark"),
+                        light_theme=themes.get("terminal_light", "One Half Light"),
+                    )
+                except Exception:
+                    logger.exception("Failed to set terminal theme")
+
         if tray:
             tray.update_icon(new_state)
         if root and gui:
@@ -106,6 +135,9 @@ def main():
                 # Second broadcast after GUI update
                 broadcast_theme_change()
             root.after(10, _update)
+
+        # Switch app themes in background (non-blocking)
+        threading.Thread(target=_switch_apps, daemon=True).start()
         return new_state
 
     def on_exit():

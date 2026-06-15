@@ -175,6 +175,8 @@ VSCODE_BLUE = "#007ACC"        # VS Code 蓝色
 VSCODE_DARK = "#005A99"        # VS Code 描边深蓝
 EDGE_BLUE = "#0078D4"          # Edge 蓝色
 EDGE_DARK = "#005A9E"          # Edge 描边深蓝
+TERMINAL_PURPLE = "#5E5CED"    # Windows Terminal 品牌紫
+TERMINAL_DARK = "#3B35B0"      # Terminal 描边
 
 
 def create_word_icon(size: int = 64) -> Image.Image:
@@ -294,6 +296,44 @@ def create_edge_icon(size: int = 64) -> Image.Image:
     )
     # 横线
     fd.line([(cx - r, cy), (cx + r - 2, cy)], fill=EDGE_BLUE, width=max(3, size // 10))
+
+    # 合成
+    result = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    result.paste(outline, (0, 0), outline)
+    result.paste(fill, (0, 0), fill)
+    return result
+
+
+def create_terminal_icon(size: int = 64) -> Image.Image:
+    """Create a Terminal icon — 紫色终端提示符 '>_' 。
+
+    双层绘制：深色描边 + 紫色填充。
+    """
+    cx, cy = size // 2, size // 2
+
+    # ── 描边层 ──
+    outline = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    od = ImageDraw.Draw(outline)
+    ow = max(4, size // 8)
+
+    # '>'
+    od.line([(size // 5, cy - size // 4), (size // 5, cy + size // 4)],
+            fill=TERMINAL_DARK, width=ow)
+    # '_'
+    od.line([(size // 5 - 2, cy + size // 4), (size * 4 // 5, cy + size // 4)],
+            fill=TERMINAL_DARK, width=ow)
+
+    # ── 填充层 ──
+    fill = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(fill)
+    fw = max(3, size // 10)
+
+    # '>'
+    fd.line([(size // 5, cy - size // 4), (size // 5, cy + size // 4)],
+            fill=TERMINAL_PURPLE, width=fw)
+    # '_'
+    fd.line([(size // 5 - 2, cy + size // 4), (size * 4 // 5, cy + size // 4)],
+            fill=TERMINAL_PURPLE, width=fw)
 
     # 合成
     result = Image.new("RGBA", (size, size), (0, 0, 0, 0))

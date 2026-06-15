@@ -107,6 +107,38 @@ def _find_edge_exe():
     return None
 
 
+def _find_terminal_exe():
+    # type: () -> Optional[str]
+    """Find Windows Terminal executable."""
+    # Method 1: App Paths
+    path = _find_exe_from_app_paths("wt.exe")
+    if path:
+        return path
+
+    # Method 2: WindowsApps folder (Store install)
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    if local_app:
+        candidate = os.path.join(local_app, r"Microsoft\WindowsApps\wt.exe")
+        if os.path.isfile(candidate):
+            return candidate
+
+    # Method 3: Unpackaged install
+    if local_app:
+        candidate = os.path.join(local_app, r"Microsoft\Windows Terminal\WindowsTerminal.exe")
+        if os.path.isfile(candidate):
+            return candidate
+
+    # Method 4: Check PATH for wt.exe
+    for dir_path in os.environ.get("PATH", "").split(os.pathsep):
+        try:
+            candidate = os.path.join(dir_path.strip('"'), "wt.exe")
+            if os.path.isfile(candidate):
+                return candidate
+        except OSError:
+            pass
+    return None
+
+
 # ── 图标提取 ──
 
 def _extract_icon_from_exe(exe_path, size=24):
@@ -125,57 +157,108 @@ def _extract_icon_from_exe(exe_path, size=24):
     """
     try:
         import ctypes
-        import win32gui
+        from ctypes import wintypes
 
-        # Extract icon handles (large and small)
-        large_icons, small_icons = win32gui.ExtractIconEx(exe_path, 0, 1)
-        if not small_icons and not large_icons:
+        # ── DLLs ──
+        shell32 = ctypes.windll.shell32
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+
+        # ── Extract icons ──
+        # UINT ExtractIconExW(LPCWSTR, int, HICON*, HICON*, UINT)
+        shell32.ExtractIconExW.argtypes = [
+            wintypes.LPCWSTR, wintypes.INT,
+            ctypes.POINTER(wintypes.HICON),
+            ctypes.POINTER(wintypes.HICON),
+            wintypes.UINT,
+        ]
+        shell32.ExtractIconExW.restype = wintypes.UINT
+
+        large_icon = wintypes.HICON()
+        small_icon = wintypes.HICON()
+        count = shell32.ExtractIconExW(
+            exe_path, 0,
+            ctypes.byref(large_icon),
+            ctypes.byref(small_icon),
+            1,
+        )
+        if count == 0:
             logger.debug("No icons found in %s", exe_path)
             return None
 
-        # Use large icon for higher resolution (32x32 vs 16x16)
-        icon_handle = large_icons[0] if large_icons else small_icons[0]
+        icon_handle = large_icon.value or small_icon.value
+        if not icon_handle:
+            logger.debug("Null icon handle for %s", exe_path)
+            return None
 
-        # Render at 48x48 for oversampling, then downscale
+        # ── Render icon to bitmap ──
         render_size = 48
-
-        # Create compatible DC and bitmap
-        screen_dc = win32gui.GetDC(0)
-        mem_dc = win32gui.CreateCompatibleDC(screen_dc)
-        bmp = win32gui.CreateCompatibleBitmap(screen_dc, render_size, render_size)
-        old_bmp = win32gui.SelectObject(mem_dc, bmp)
-
-        # Draw icon onto bitmap
         DI_NORMAL = 0x0003
-        win32gui.DrawIconEx(mem_dc, 0, 0, icon_handle, render_size, render_size, 0, 0, DI_NORMAL)
 
-        # Get bitmap bits via ctypes
-        gdi32 = ctypes.windll.gdi32
-        gdi32.GetBitmapBits.argtypes = [
-            ctypes.c_void_p, ctypes.c_long, ctypes.c_void_p
+        # HDC GetDC(HWND)
+        user32.GetDC.argtypes = [wintypes.HWND]
+        user32.GetDC.restype = wintypes.HDC
+        screen_dc = user32.GetDC(None)
+
+        # HDC CreateCompatibleDC(HDC)
+        gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+        gdi32.CreateCompatibleDC.restype = wintypes.HDC
+        mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+
+        # HBITMAP CreateCompatibleBitmap(HDC, int, int)
+        gdi32.CreateCompatibleBitmap.argtypes = [wintypes.HDC, wintypes.INT, wintypes.INT]
+        gdi32.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+        bmp = gdi32.CreateCompatibleBitmap(screen_dc, render_size, render_size)
+
+        # HGDIOBJ SelectObject(HDC, HGDIOBJ)
+        gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+        gdi32.SelectObject.restype = wintypes.HGDIOBJ
+        old_bmp = gdi32.SelectObject(mem_dc, bmp)
+
+        # BOOL DrawIconEx(HDC, int, int, HICON, int, int, UINT, HBRUSH, UINT)
+        user32.DrawIconEx.argtypes = [
+            wintypes.HDC, wintypes.INT, wintypes.INT,
+            wintypes.HICON, wintypes.INT, wintypes.INT,
+            wintypes.UINT, wintypes.HBRUSH, wintypes.UINT,
         ]
-        gdi32.GetBitmapBits.restype = ctypes.c_long
+        user32.DrawIconEx.restype = wintypes.BOOL
+        user32.DrawIconEx(mem_dc, 0, 0, icon_handle,
+                          render_size, render_size, 0, None, DI_NORMAL)
+
+        # ── Read bitmap bits ──
+        gdi32.GetBitmapBits.argtypes = [
+            wintypes.HBITMAP, wintypes.LONG, wintypes.LPVOID,
+        ]
+        gdi32.GetBitmapBits.restype = wintypes.LONG
 
         buf_size = render_size * render_size * 4
         buf = ctypes.create_string_buffer(buf_size)
-        gdi32.GetBitmapBits(int(bmp), buf_size, buf)
+        gdi32.GetBitmapBits(bmp, buf_size, buf)
 
-        # Convert to PIL Image
+        # ── PIL Image from BGRA raw data ──
         img = Image.frombuffer(
             "RGBA", (render_size, render_size), buf.raw, "raw", "BGRA", 0, 1
         ).copy()
 
-        # Cleanup GDI resources
-        win32gui.SelectObject(mem_dc, old_bmp)
-        win32gui.DeleteObject(bmp)
-        win32gui.DeleteDC(mem_dc)
-        win32gui.ReleaseDC(0, screen_dc)
-        for h in (small_icons or []):
-            win32gui.DestroyIcon(h)
-        for h in (large_icons or []):
-            win32gui.DestroyIcon(h)
+        # ── Cleanup ──
+        gdi32.SelectObject(mem_dc, old_bmp)
+        gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+        gdi32.DeleteObject.restype = wintypes.BOOL
+        gdi32.DeleteObject(bmp)
+        gdi32.DeleteDC.argtypes = [wintypes.HDC]
+        gdi32.DeleteDC.restype = wintypes.BOOL
+        gdi32.DeleteDC(mem_dc)
+        user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+        user32.ReleaseDC.restype = wintypes.INT
+        user32.ReleaseDC(None, screen_dc)
+        user32.DestroyIcon.argtypes = [wintypes.HICON]
+        user32.DestroyIcon.restype = wintypes.BOOL
+        if large_icon.value:
+            user32.DestroyIcon(large_icon)
+        if small_icon.value:
+            user32.DestroyIcon(small_icon)
 
-        # High-quality downscale to target size
+        # ── High-quality downscale ──
         if render_size != size:
             img = img.resize((size, size), Image.LANCZOS)
 
@@ -203,6 +286,7 @@ def get_app_icon(app_name, size=24):
         "word": _find_word_exe,
         "vscode": _find_vscode_exe,
         "edge": _find_edge_exe,
+        "terminal": _find_terminal_exe,
     }
 
     finder = finders.get(app_name)
@@ -224,7 +308,7 @@ def get_app_icon_with_fallback(app_name, size=24, fallback_color="#808080"):
     """Get the native icon, falling back to a simple colored circle.
 
     Args:
-        app_name: One of "word", "vscode", "edge".
+        app_name: One of "word", "vscode", "edge", "terminal".
         size: Desired icon size in pixels.
         fallback_color: Color for the fallback circle.
 

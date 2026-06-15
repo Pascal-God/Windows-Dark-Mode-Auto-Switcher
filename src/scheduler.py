@@ -2,10 +2,11 @@
 
 import logging
 import threading
+import time as _time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import dark_mode, vscode, browser, word
+from . import dark_mode, vscode, browser, terminal
 from .sunrise import SunTimes, get_today_sun_times, get_tomorrow_sun_times
 from .geolocation import detect_location_with_fallback, GeoResult
 from .power_monitor import PowerMonitor
@@ -247,16 +248,16 @@ class DarkModeScheduler:
                 except Exception:
                     logger.exception("Failed to configure Edge")
 
-            if self.config.get("features", {}).get("switch_word", True):
+            if self.config.get("features", {}).get("switch_terminal", True):
                 try:
                     themes = self.config.get("themes", {})
-                    word.set_theme(
+                    terminal.set_theme(
                         is_dark,
-                        dark_theme=themes.get("word_dark", "深色"),
-                        light_theme=themes.get("word_light", "浅色"),
+                        dark_theme=themes.get("terminal_dark", "One Half Dark"),
+                        light_theme=themes.get("terminal_light", "One Half Light"),
                     )
                 except Exception:
-                    logger.exception("Failed to set Word theme")
+                    logger.exception("Failed to set terminal theme")
 
         # Always notify GUI to refresh (even if mode didn't change),
         # so the display updates after power resume / recalculation.
@@ -269,8 +270,10 @@ class DarkModeScheduler:
     def _wait_for_next_switch(self):
         """Sleep until the next switch time. Woken by events (power, recalc).
 
-        No polling — a single wait() until the target time. Power events
-        and config changes set _recalc_event which wakes the wait() early.
+        Uses capped short waits (120s max) instead of one long wait to handle
+        cases where time.monotonic() doesn't advance during Modern Standby
+        (S0 idle) sleep.  Wall-clock checks on each wake-up ensure the
+        scheduler never misses a switch time, even if the monotonic clock stalls.
         """
         if not self._sun_times or not self._geo:
             self._stop_event.wait(60)
@@ -303,11 +306,30 @@ class DarkModeScheduler:
         # Notify GUI so it can refresh the countdown immediately
         self._notify_recalculate()
 
-        # Single wait until switch time — woken early by power/recalc events.
-        # Clear _stop_event before waiting so power resume can set it again.
+        # Wait until switch time — woken early by power/recalc events.
+        # Use capped short waits instead of one long wait to handle cases where
+        # time.monotonic() doesn't advance during Modern Standby (S0 idle) sleep.
+        # On each wake-up, check wall-clock time to detect past-switch scenarios.
         seconds_until = max(1, (next_time - now).total_seconds())
         self._stop_event.clear()
-        self._stop_event.wait(timeout=seconds_until)
+        start_mono = _time.monotonic()
+        MAX_WAIT = 120  # seconds — guards against monotonic clock stall during sleep
+
+        while self._running:
+            elapsed_mono = _time.monotonic() - start_mono
+            remaining = seconds_until - elapsed_mono
+            if remaining <= 0:
+                break  # monotonic timeout reached
+            wait_chunk = min(remaining, MAX_WAIT)
+            self._stop_event.wait(timeout=wait_chunk)
+            if self._stop_event.is_set():
+                break  # woken by power event or recalc
+            # Check wall-clock time (not monotonic) — handles sleep correctly
+            # even when monotonic clock doesn't advance during Modern Standby.
+            now_real = datetime.now(tz)
+            if now_real >= next_time:
+                logger.info("Woke up — past switch time (wall-clock check)")
+                break
 
         if not self._running:
             return
