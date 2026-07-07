@@ -270,10 +270,15 @@ class DarkModeScheduler:
     def _wait_for_next_switch(self):
         """Sleep until the next switch time. Woken by events (power, recalc).
 
-        Uses capped short waits (120s max) instead of one long wait to handle
+        Uses capped short waits (30s max) instead of one long wait to handle
         cases where time.monotonic() doesn't advance during Modern Standby
         (S0 idle) sleep.  Wall-clock checks on each wake-up ensure the
         scheduler never misses a switch time, even if the monotonic clock stalls.
+
+        Additionally detects "time jumps" — when the wall clock advances
+        significantly more than the wait timeout, the system was suspended.
+        This triggers an immediate recalculation regardless of whether a
+        power event was received, ensuring fast response on lid-open / wake.
         """
         if not self._sun_times or not self._geo:
             self._stop_event.wait(60)
@@ -313,7 +318,9 @@ class DarkModeScheduler:
         seconds_until = max(1, (next_time - now).total_seconds())
         self._stop_event.clear()
         start_mono = _time.monotonic()
-        MAX_WAIT = 120  # seconds — guards against monotonic clock stall during sleep
+        MAX_WAIT = 30  # seconds — shorter cap for faster post-wake detection
+        TIME_JUMP_THRESHOLD = 10  # seconds — wall clock advance beyond this
+                                  # means system was suspended
 
         while self._running:
             elapsed_mono = _time.monotonic() - start_mono
@@ -321,9 +328,33 @@ class DarkModeScheduler:
             if remaining <= 0:
                 break  # monotonic timeout reached
             wait_chunk = min(remaining, MAX_WAIT)
+
+            # Record wall-clock time BEFORE waiting, so we can detect
+            # time jumps caused by system suspend (sleep/hibernate/modern standby).
+            # When the process is frozen during sleep, time.monotonic() stalls
+            # but datetime.now() jumps forward once the system resumes.
+            wall_before = datetime.now(tz)
             self._stop_event.wait(timeout=wait_chunk)
+            wall_elapsed = (datetime.now(tz) - wall_before).total_seconds()
+
             if self._stop_event.is_set():
                 break  # woken by power event or recalc
+
+            # ── Time-jump detection ──
+            # If wall clock advanced significantly more than the wait timeout,
+            # the system was suspended (sleep/hibernate/modern standby).
+            # Trigger recalculation immediately — don't wait for the next
+            # 30s chunk to detect the wall-clock discrepancy.
+            if wall_elapsed > wait_chunk + TIME_JUMP_THRESHOLD:
+                logger.info(
+                    "Time jump detected: waited %.0fs chunk, "
+                    "wall clock advanced %.0fs — system was suspended, "
+                    "triggering recalculation",
+                    wait_chunk, wall_elapsed,
+                )
+                self._recalc_event.set()
+                break
+
             # Check wall-clock time (not monotonic) — handles sleep correctly
             # even when monotonic clock doesn't advance during Modern Standby.
             now_real = datetime.now(tz)
